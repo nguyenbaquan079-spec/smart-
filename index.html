@@ -27,6 +27,10 @@ input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);bac
 .note{font-size:13px;color:var(--sub);line-height:1.5;margin:4px 0 0;min-height:19px}
 .log{height:170px;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--sub);word-break:break-word}
 .log .fall{color:var(--red);font-weight:700}.log .sos{color:var(--amber);font-weight:700}
+.log .obst{color:var(--amber)}.log .btn{color:var(--teal)}.log .tele{color:var(--ink)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;font-size:15px}
+dt{color:var(--sub)}dd{margin:0;font-weight:600}
+dd.near{color:var(--red)}
 </style>
 </head>
 <body>
@@ -40,6 +44,17 @@ input{width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);bac
   <button id="btnAll" class="alt">Kết nối (hiện mọi thiết bị)</button>
   <button id="btnDisc" class="alt" disabled>Ngắt kết nối</button>
   <p class="note" id="lastOk">Chưa nhận tín hiệu từ gậy.</p>
+</section>
+
+<section class="card">
+  <h2>Cảm biến trên gậy</h2>
+  <dl>
+    <dt>Khoảng cách</dt><dd id="sDist">chưa có</dd>
+    <dt>Góc nghiêng</dt><dd id="sTilt">chưa có</dd>
+    <dt>Pitch / Roll</dt><dd id="sPR">chưa có</dd>
+    <dt>Nút bấm</dt><dd id="sBtn">chưa có</dd>
+    <dt>IMU</dt><dd id="sMpu">chưa có</dd>
+  </dl>
 </section>
 
 <section class="card">
@@ -233,11 +248,89 @@ function onData(ev) {
     if (msg) handle(msg);
   }
 }
+/* ============ Dữ liệu cảm biến từ firmware V4 ============
+ * Mỗi giây: OK, DIST:<cm>, IMU:<pitch>,<roll>,<tilt>
+ * Sự kiện : BTN:DOWN/UP, SOS, FALL, OBST:<cm>, CLEAR, MPU_CAL/READY/ERR, BOOT:...
+ */
+const NEAR_CM = 20, TELE_LOG_MS = 5000;
+const sensor = { dist: null, pitch: null, roll: null, tilt: null, btn: null, mpu: null };
+let lastTeleLog = 0;
+const MPU_TEXT = { CAL: "đang hiệu chuẩn (giữ gậy yên)", READY: "sẵn sàng", ERR: "lỗi, kiểm tra dây SCL/SDA" };
+
+function sensorText(s) {
+  const d = s.dist == null ? "chưa có" : s.dist < 0 ? "không có vật cản (trong 4 m)" : s.dist + " cm";
+  let t = "Khoảng cách: " + d;
+  if (s.tilt != null) t += " · Nghiêng " + s.tilt + "° (pitch " + s.pitch + "°, roll " + s.roll + "°)";
+  return t;
+}
+function renderSensor() {
+  const d = sensor.dist;
+  $("sDist").textContent = d == null ? "chưa có" : d < 0 ? "không có vật cản" : d + " cm" + (d < NEAR_CM ? " (còi kêu)" : "");
+  $("sDist").className = d != null && d >= 0 && d < NEAR_CM ? "near" : "";
+  $("sTilt").textContent = sensor.tilt == null ? "chưa có" : sensor.tilt + "°";
+  $("sPR").textContent = sensor.pitch == null ? "chưa có" : sensor.pitch + "° / " + sensor.roll + "°";
+  $("sBtn").textContent = sensor.btn == null ? "chưa có" : sensor.btn === "DOWN" ? "đang nhấn" : "thả";
+  $("sMpu").textContent = sensor.mpu == null ? "chưa có" : MPU_TEXT[sensor.mpu] || sensor.mpu;
+}
+/* Gọi một lần mỗi giây, sau khi đã nhận đủ DIST/IMU của giây đó. */
+function sensorTick() {
+  if (db) db.ref("smartcane/sensor").set(Object.assign({}, sensor, { at: Date.now() })).catch(() => {});
+  if (Date.now() - lastTeleLog >= TELE_LOG_MS && sensor.dist != null) {
+    lastTeleLog = Date.now();
+    addLog(sensorText(sensor), "tele");
+  }
+}
+/* Ghi sự kiện vào nhật ký trên trang và lên Firebase để dashboard người thân cũng thấy. */
+function logEvent(type, text, cls) {
+  addLog(text, cls);
+  if (!db && !ensureDb()) return;
+  db.ref("smartcane/events").push({
+    type, text, at: Date.now(), dist: sensor.dist, tilt: sensor.tilt
+  }).catch(() => {});
+}
+const toInt = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
+
 function handle(msg) {
-  if (msg === "OK") { $("lastOk").textContent = "Gậy báo bình thường lúc " + new Date().toLocaleTimeString("vi-VN"); }
-  else if (msg === "FALL") { addLog("Phát hiện ngã.", "fall"); sendAlert("FALL"); }
-  else if (msg === "SOS") { addLog("Người dùng bấm SOS.", "sos"); sendAlert("SOS"); }
-  else addLog("Nhận: " + msg);
+  const c = msg.indexOf(":");
+  const key = c < 0 ? msg : msg.slice(0, c), val = c < 0 ? "" : msg.slice(c + 1);
+  switch (key) {
+  case "OK":
+    $("lastOk").textContent = "Gậy báo bình thường lúc " + new Date().toLocaleTimeString("vi-VN");
+    break;
+  case "DIST":
+    sensor.dist = toInt(val); renderSensor();
+    if (sensor.mpu !== "READY") sensorTick();   /* chưa có IMU: DIST là dòng cuối mỗi giây */
+    break;
+  case "IMU": {
+    const p = val.split(",").map(toInt);
+    if (p.length === 3 && p.every(v => v != null)) {
+      [sensor.pitch, sensor.roll, sensor.tilt] = p; renderSensor();
+    }
+    sensorTick();
+    break;
+  }
+  case "BTN":
+    sensor.btn = val; renderSensor();
+    logEvent("BTN", val === "DOWN" ? "Nút trên gậy được nhấn." : "Nút trên gậy được thả.", "btn");
+    break;
+  case "SOS":
+    logEvent("SOS", "Người dùng bấm SOS. " + sensorText(sensor), "sos"); sendAlert("SOS"); break;
+  case "FALL":
+    logEvent("FALL", "Phát hiện ngã. " + sensorText(sensor), "fall"); sendAlert("FALL"); break;
+  case "OBST":
+    logEvent("OBST", "Vật cản gần: " + toInt(val) + " cm, còi đang kêu.", "obst"); break;
+  case "CLEAR":
+    logEvent("CLEAR", "Không còn vật cản dưới " + NEAR_CM + " cm, còi tắt."); break;
+  case "MPU_CAL": case "MPU_READY": case "MPU_ERR":
+    sensor.mpu = key.slice(4); renderSensor();
+    if (key !== "MPU_READY") { sensor.pitch = sensor.roll = sensor.tilt = null; renderSensor(); }
+    logEvent(key, "IMU " + MPU_TEXT[sensor.mpu] + ".", key === "MPU_ERR" ? "fall" : "");
+    break;
+  case "BOOT":
+    logEvent("BOOT", "Gậy vừa khởi động (" + val + ")."); break;
+  default:
+    addLog("Nhận: " + msg);
+  }
 }
 
 /* ===================== Telegram ===================== */

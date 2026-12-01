@@ -33,6 +33,10 @@ button{padding:9px 14px;border:0;border-radius:8px;background:var(--teal);color:
 #alert .btns{display:flex;gap:8px}
 #alert button{background:#fff;color:#16222E;flex:1}
 #alert[hidden]{display:none}
+dd.near{color:var(--red);font-weight:700}
+#log{max-height:140px;overflow-y:auto;margin-top:8px;font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--sub);word-break:break-word}
+#log .fall{color:var(--red);font-weight:700}#log .sos{color:var(--amber);font-weight:700}
+#log .obst{color:var(--amber)}#log .btn{color:var(--teal)}#log .tele{color:var(--ink)}
 </style>
 </head>
 <body>
@@ -51,7 +55,14 @@ button{padding:9px 14px;border:0;border-radius:8px;background:var(--teal);color:
     <dt>Tọa độ</dt><dd id="coord">chưa có</dd>
     <dt>Sai số</dt><dd id="acc">chưa có</dd>
     <dt>Bluetooth gậy</dt><dd id="ble">chưa có</dd>
+    <dt>Khoảng cách</dt><dd id="sDist">chưa có</dd>
+    <dt>Góc nghiêng</dt><dd id="sTilt">chưa có</dd>
+    <dt>Nút / IMU</dt><dd id="sBtn">chưa có</dd>
   </dl>
+  <details open>
+    <summary>Nhật ký</summary>
+    <div id="log"></div>
+  </details>
   <div class="bar">
     <a id="gmaps" href="#" target="_blank" rel="noopener">Mở Google Maps</a>
     <label><input type="checkbox" id="follow" checked style="width:auto;margin:0 6px 0 0">Tự theo dõi</label>
@@ -84,6 +95,39 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 const trail = L.polyline([], { color: "#0F7B6C", weight: 4, opacity: 0.7 }).addTo(map);
 let cur = null, alertData = null, offset = 0, marker = null, alertMarker = null;
+
+const NEAR_CM = 20, TELE_LOG_MS = 5000;
+const EVENT_CLASS = { SOS: "sos", FALL: "fall", MPU_ERR: "fall", OBST: "obst", BTN: "btn" };
+const MPU_TEXT = { CAL: "đang hiệu chuẩn", READY: "sẵn sàng", ERR: "lỗi" };
+let sensor = null, lastTeleLog = 0;
+
+function sensorText(s) {
+  const d = s.dist == null ? "chưa có" : s.dist < 0 ? "không có vật cản (trong 4 m)" : s.dist + " cm";
+  let t = "Khoảng cách: " + d;
+  if (s.tilt != null) t += " · Nghiêng " + s.tilt + "° (pitch " + s.pitch + "°, roll " + s.roll + "°)";
+  return t;
+}
+function addLog(at, text, cls) {
+  const d = document.createElement("div");
+  if (cls) d.className = cls;
+  d.textContent = "[" + new Date(at).toLocaleTimeString("vi-VN") + "] " + text;
+  const log = $("log");
+  log.appendChild(d);
+  while (log.children.length > 100) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+}
+function renderSensor() {
+  const s = sensor;
+  if (!s) return;
+  const stale = Date.now() + offset - s.at > 5000 ? " (cũ)" : "";
+  const d = s.dist;
+  $("sDist").textContent = (d == null ? "chưa có" : d < 0 ? "không có vật cản" : d + " cm" + (d < NEAR_CM ? " (còi kêu)" : "")) + stale;
+  $("sDist").className = !stale && d != null && d >= 0 && d < NEAR_CM ? "near" : "";
+  $("sTilt").textContent = s.tilt == null ? "chưa có"
+    : s.tilt + "° (pitch " + s.pitch + "°, roll " + s.roll + "°)" + stale;
+  $("sBtn").textContent = (s.btn === "DOWN" ? "đang nhấn" : s.btn ? "thả" : "chưa có") +
+    " / " + (MPU_TEXT[s.mpu] || "chưa có");
+}
 
 function setState(cls, text) { $("dot").className = "dot " + cls; $("state").textContent = text; }
 
@@ -148,11 +192,26 @@ try {
 
   db.ref("smartcane/alert").on("value", s => { alertData = s.val(); renderAlert(); });
 
+  /* Cảm biến trên gậy (trang của người dùng gậy gửi mỗi giây) */
+  db.ref("smartcane/sensor").on("value", s => {
+    sensor = s.val();
+    renderSensor();
+    if (sensor && Date.now() - lastTeleLog >= TELE_LOG_MS && Date.now() + offset - sensor.at < 5000) {
+      lastTeleLog = Date.now();
+      addLog(Date.now() + offset, sensorText(sensor), "tele");
+    }
+  });
+  /* Sự kiện: nút, SOS, ngã, vật cản, IMU */
+  db.ref("smartcane/events").limitToLast(30).on("child_added", s => {
+    const v = s.val();
+    if (v && v.text) addLog(v.at, v.text, EVENT_CLASS[v.type] || "");
+  });
+
   $("aAck").onclick = () => db.ref("smartcane/alert/ack").set(true);
   $("aSee").onclick = () => {
     if (alertData && alertData.lat != null) map.flyTo([alertData.lat, alertData.lng], 17);
   };
-  setInterval(render, 1000);
+  setInterval(() => { render(); renderSensor(); }, 1000);
 } catch (e) {
   setState("lost", "Lỗi Firebase: " + e.message);
 }
