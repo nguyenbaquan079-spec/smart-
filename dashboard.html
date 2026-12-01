@@ -55,7 +55,8 @@ dd.near{color:var(--red);font-weight:700}
     <dt>Tọa độ</dt><dd id="coord">chưa có</dd>
     <dt>Sai số</dt><dd id="acc">chưa có</dd>
     <dt>Bluetooth gậy</dt><dd id="ble">chưa có</dd>
-    <dt>Khoảng cách</dt><dd id="sDist">chưa có</dd>
+    <dt>Cảm biến 1</dt><dd id="sDist1">chưa có</dd>
+    <dt>Cảm biến 2</dt><dd id="sDist2">chưa có</dd>
     <dt>Góc nghiêng</dt><dd id="sTilt">chưa có</dd>
     <dt>Nút / IMU</dt><dd id="sBtn">chưa có</dd>
   </dl>
@@ -101,9 +102,9 @@ const EVENT_CLASS = { SOS: "sos", FALL: "fall", MPU_ERR: "fall", OBST: "obst", B
 const MPU_TEXT = { CAL: "đang hiệu chuẩn", READY: "sẵn sàng", ERR: "lỗi" };
 let sensor = null, lastTeleLog = 0;
 
+const cmText = d => d == null ? "chưa có" : d < 0 ? "không có vật cản" : d + " cm";
 function sensorText(s) {
-  const d = s.dist == null ? "chưa có" : s.dist < 0 ? "không có vật cản (trong 4 m)" : s.dist + " cm";
-  let t = "Khoảng cách: " + d;
+  let t = "Cảm biến 1: " + cmText(s.d1) + " · Cảm biến 2: " + cmText(s.d2);
   if (s.tilt != null) t += " · Nghiêng " + s.tilt + "° (pitch " + s.pitch + "°, roll " + s.roll + "°)";
   return t;
 }
@@ -120,9 +121,11 @@ function renderSensor() {
   const s = sensor;
   if (!s) return;
   const stale = Date.now() + offset - s.at > 5000 ? " (cũ)" : "";
-  const d = s.dist;
-  $("sDist").textContent = (d == null ? "chưa có" : d < 0 ? "không có vật cản" : d + " cm" + (d < NEAR_CM ? " (còi kêu)" : "")) + stale;
-  $("sDist").className = !stale && d != null && d >= 0 && d < NEAR_CM ? "near" : "";
+  [["sDist1", s.d1], ["sDist2", s.d2]].forEach(([id, d]) => {
+    const near = !stale && d != null && d >= 0 && d < NEAR_CM;
+    $(id).textContent = cmText(d) + (near ? " (còi kêu)" : "") + stale;
+    $(id).className = near ? "near" : "";
+  });
   $("sTilt").textContent = s.tilt == null ? "chưa có"
     : s.tilt + "° (pitch " + s.pitch + "°, roll " + s.roll + "°)" + stale;
   $("sBtn").textContent = (s.btn === "DOWN" ? "đang nhấn" : s.btn ? "thả" : "chưa có") +

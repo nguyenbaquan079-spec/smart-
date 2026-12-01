@@ -49,7 +49,8 @@ dd.near{color:var(--red)}
 <section class="card">
   <h2>Cảm biến trên gậy</h2>
   <dl>
-    <dt>Khoảng cách</dt><dd id="sDist">chưa có</dd>
+    <dt>Cảm biến 1</dt><dd id="sDist1">chưa có</dd>
+    <dt>Cảm biến 2</dt><dd id="sDist2">chưa có</dd>
     <dt>Góc nghiêng</dt><dd id="sTilt">chưa có</dd>
     <dt>Pitch / Roll</dt><dd id="sPR">chưa có</dd>
     <dt>Nút bấm</dt><dd id="sBtn">chưa có</dd>
@@ -249,24 +250,26 @@ function onData(ev) {
   }
 }
 /* ============ Dữ liệu cảm biến từ firmware V4 ============
- * Mỗi giây: OK, DIST:<cm>, IMU:<pitch>,<roll>,<tilt>
- * Sự kiện : BTN:DOWN/UP, SOS, FALL, OBST:<cm>, CLEAR, MPU_CAL/READY/ERR, BOOT:...
+ * Mỗi giây: OK, DIST:<cm1>,<cm2>, IMU:<pitch>,<roll>,<tilt>
+ * Sự kiện : BTN:DOWN/UP, SOS, FALL, OBST:<cm>,<cảm biến>, CLEAR, MPU_CAL/READY/ERR, BOOT:...
  */
 const NEAR_CM = 20, TELE_LOG_MS = 5000;
-const sensor = { dist: null, pitch: null, roll: null, tilt: null, btn: null, mpu: null };
+const sensor = { d1: null, d2: null, pitch: null, roll: null, tilt: null, btn: null, mpu: null };
 let lastTeleLog = 0;
 const MPU_TEXT = { CAL: "đang hiệu chuẩn (giữ gậy yên)", READY: "sẵn sàng", ERR: "lỗi, kiểm tra dây SCL/SDA" };
 
+const cmText = d => d == null ? "chưa có" : d < 0 ? "không có vật cản" : d + " cm";
 function sensorText(s) {
-  const d = s.dist == null ? "chưa có" : s.dist < 0 ? "không có vật cản (trong 4 m)" : s.dist + " cm";
-  let t = "Khoảng cách: " + d;
+  let t = "Cảm biến 1: " + cmText(s.d1) + " · Cảm biến 2: " + cmText(s.d2);
   if (s.tilt != null) t += " · Nghiêng " + s.tilt + "° (pitch " + s.pitch + "°, roll " + s.roll + "°)";
   return t;
 }
 function renderSensor() {
-  const d = sensor.dist;
-  $("sDist").textContent = d == null ? "chưa có" : d < 0 ? "không có vật cản" : d + " cm" + (d < NEAR_CM ? " (còi kêu)" : "");
-  $("sDist").className = d != null && d >= 0 && d < NEAR_CM ? "near" : "";
+  [["sDist1", sensor.d1], ["sDist2", sensor.d2]].forEach(([id, d]) => {
+    const near = d != null && d >= 0 && d < NEAR_CM;
+    $(id).textContent = cmText(d) + (near ? " (còi kêu)" : "");
+    $(id).className = near ? "near" : "";
+  });
   $("sTilt").textContent = sensor.tilt == null ? "chưa có" : sensor.tilt + "°";
   $("sPR").textContent = sensor.pitch == null ? "chưa có" : sensor.pitch + "° / " + sensor.roll + "°";
   $("sBtn").textContent = sensor.btn == null ? "chưa có" : sensor.btn === "DOWN" ? "đang nhấn" : "thả";
@@ -275,7 +278,7 @@ function renderSensor() {
 /* Gọi một lần mỗi giây, sau khi đã nhận đủ DIST/IMU của giây đó. */
 function sensorTick() {
   if (db) db.ref("smartcane/sensor").set(Object.assign({}, sensor, { at: Date.now() })).catch(() => {});
-  if (Date.now() - lastTeleLog >= TELE_LOG_MS && sensor.dist != null) {
+  if (Date.now() - lastTeleLog >= TELE_LOG_MS && sensor.d1 != null) {
     lastTeleLog = Date.now();
     addLog(sensorText(sensor), "tele");
   }
@@ -285,7 +288,7 @@ function logEvent(type, text, cls) {
   addLog(text, cls);
   if (!db && !ensureDb()) return;
   db.ref("smartcane/events").push({
-    type, text, at: Date.now(), dist: sensor.dist, tilt: sensor.tilt
+    type, text, at: Date.now(), d1: sensor.d1, d2: sensor.d2, tilt: sensor.tilt
   }).catch(() => {});
 }
 const toInt = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
@@ -297,10 +300,13 @@ function handle(msg) {
   case "OK":
     $("lastOk").textContent = "Gậy báo bình thường lúc " + new Date().toLocaleTimeString("vi-VN");
     break;
-  case "DIST":
-    sensor.dist = toInt(val); renderSensor();
+  case "DIST": {
+    const d = val.split(",").map(toInt);
+    sensor.d1 = d[0] ?? null; sensor.d2 = d.length > 1 ? d[1] : null;
+    renderSensor();
     if (sensor.mpu !== "READY") sensorTick();   /* chưa có IMU: DIST là dòng cuối mỗi giây */
     break;
+  }
   case "IMU": {
     const p = val.split(",").map(toInt);
     if (p.length === 3 && p.every(v => v != null)) {
@@ -317,8 +323,11 @@ function handle(msg) {
     logEvent("SOS", "Người dùng bấm SOS. " + sensorText(sensor), "sos"); sendAlert("SOS"); break;
   case "FALL":
     logEvent("FALL", "Phát hiện ngã. " + sensorText(sensor), "fall"); sendAlert("FALL"); break;
-  case "OBST":
-    logEvent("OBST", "Vật cản gần: " + toInt(val) + " cm, còi đang kêu.", "obst"); break;
+  case "OBST": {
+    const [cm, who] = val.split(",").map(toInt);
+    logEvent("OBST", "Vật cản gần" + (who ? " cảm biến " + who : "") + ": " + cm + " cm, còi đang kêu.", "obst");
+    break;
+  }
   case "CLEAR":
     logEvent("CLEAR", "Không còn vật cản dưới " + NEAR_CM + " cm, còi tắt."); break;
   case "MPU_CAL": case "MPU_READY": case "MPU_ERR":
