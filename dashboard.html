@@ -97,7 +97,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 const trail = L.polyline([], { color: "#0F7B6C", weight: 4, opacity: 0.7 }).addTo(map);
 let cur = null, alertData = null, offset = 0, marker = null, alertMarker = null;
 
-const NEAR_CM = 20, TELE_LOG_MS = 5000;
+const NEAR_CM = 20, TELE_LOG_MS = 1000;
 const EVENT_CLASS = { SOS: "sos", FALL: "fall", MPU_ERR: "fall", OBST: "obst", BTN: "btn" };
 const MPU_TEXT = { CAL: "đang hiệu chuẩn", READY: "sẵn sàng", ERR: "lỗi" };
 let sensor = null, lastTeleLog = 0;
@@ -114,7 +114,7 @@ function addLog(at, text, cls) {
   d.textContent = "[" + new Date(at).toLocaleTimeString("vi-VN") + "] " + text;
   const log = $("log");
   log.appendChild(d);
-  while (log.children.length > 100) log.removeChild(log.firstChild);
+  while (log.children.length > 300) log.removeChild(log.firstChild);
   log.scrollTop = log.scrollHeight;
 }
 function renderSensor() {

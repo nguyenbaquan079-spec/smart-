@@ -110,7 +110,7 @@ function addLog(text, cls) {
   d.textContent = "[" + new Date().toLocaleTimeString("vi-VN") + "] " + text;
   const log = $("log");
   log.appendChild(d);
-  while (log.children.length > 100) log.removeChild(log.firstChild);
+  while (log.children.length > 300) log.removeChild(log.firstChild);
   log.scrollTop = log.scrollHeight;
 }
 const note = t => { $("fbNote").textContent = t; };
@@ -253,7 +253,7 @@ function onData(ev) {
  * Mỗi giây: OK, DIST:<cm1>,<cm2>, IMU:<pitch>,<roll>,<tilt>
  * Sự kiện : BTN:DOWN/UP, SOS, FALL, OBST:<cm>,<cảm biến>, CLEAR, MPU_CAL/READY/ERR, BOOT:...
  */
-const NEAR_CM = 20, TELE_LOG_MS = 5000;
+const NEAR_CM = 20, TELE_LOG_MS = 1000;
 const sensor = { d1: null, d2: null, pitch: null, roll: null, tilt: null, btn: null, mpu: null };
 let lastTeleLog = 0;
 const MPU_TEXT = { CAL: "đang hiệu chuẩn (giữ gậy yên)", READY: "sẵn sàng", ERR: "lỗi, kiểm tra dây SCL/SDA" };
